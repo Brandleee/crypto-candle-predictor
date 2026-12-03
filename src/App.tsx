@@ -3,6 +3,7 @@ import { COINS } from './config';
 import { computeStats } from './data/predictionLog';
 import { useMarket } from './data/useMarket';
 import { useAnalysis } from './model/useAnalysis';
+import { analysisKey } from './model/analysisStore';
 import { CoinDetail } from './components/CoinDetail';
 import { CoinCard } from './components/CoinCard';
 import { ConnectionBadge } from './components/ConnectionBadge';
@@ -13,8 +14,8 @@ import { TrackingSection } from './components/TrackingSection';
 import type { ChartMarker } from './components/CandleChart';
 
 export default function App() {
-  const { store, state, setTimeframe } = useMarket();
-  const { analysisStore, analysis } = useAnalysis(store);
+  const { pool, state, setTimeframe } = useMarket();
+  const { analysisStore, analysis } = useAnalysis(pool);
   const [selected, setSelected] = useState<string | null>(null);
   const onSelect = useCallback((s: string) => setSelected((cur) => (cur === s ? null : s)), []);
   const onClose = useCallback(() => setSelected(null), []);
@@ -22,8 +23,7 @@ export default function App() {
 
   /** Nur Analysen des aktuell gewählten Zeitrahmens anzeigen */
   const current = (symbol: string) => {
-    const a = analysis.analyses[symbol];
-    return a && a.interval === interval ? a : undefined;
+    return analysis.analyses[analysisKey(symbol, interval)];
   };
 
   const liveStats = useMemo(
@@ -74,7 +74,7 @@ export default function App() {
         </div>
         <div className="topbar__controls">
           <TimeframeSelector value={interval} onChange={setTimeframe} />
-          <ConnectionBadge status={state.status} />
+          <ConnectionBadge status={state.status} background={state.background} />
         </div>
       </header>
 

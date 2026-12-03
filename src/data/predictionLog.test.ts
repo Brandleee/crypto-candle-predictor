@@ -11,6 +11,7 @@ import {
   resolvePredictions,
   saveLog,
   saveTotals,
+  trimLog,
   type LoggedPrediction,
 } from './predictionLog';
 import type { Candle } from './types';
@@ -99,5 +100,15 @@ describe('predictionLog', () => {
     saveTotals({ 'BTCUSDT|1m': { ...totals['BTCUSDT|1m'], hits: 99 } }, storage);
     expect(loadTotals(log, storage)['BTCUSDT|1m'].hits).toBe(99); // gespeicherte Zähler haben Vorrang
     expect(computeStats(log, totals).pending).toBe(1);
+  });
+
+  it('kürzt nur ausgewertete Einträge, offene bleiben erhalten (z. B. 1d-Prognosen)', () => {
+    const open1d = { ...pred(0, 0.6), id: 'BTCUSDT|1d|0', interval: '1d' as const };
+    const resolved = Array.from({ length: 10 }, (_, i) => ({ ...pred((i + 1) * 60_000, 0.6), outcome: 'green' as const, hit: true }));
+    const out = trimLog([open1d, ...resolved, pred(999 * 60_000, 0.5)], 5);
+    expect(out).toHaveLength(5);
+    expect(out[0].id).toBe('BTCUSDT|1d|0'); // älteste, aber offen → bleibt
+    expect(out.at(-1)!.outcome).toBeUndefined();
+    expect(out.slice(1, 4).map((p) => p.targetOpenTime)).toEqual([8, 9, 10].map((i) => i * 60_000));
   });
 });

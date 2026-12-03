@@ -38,7 +38,7 @@ Weitere Befehle:
 ## Funktionen
 
 - **Übersicht:** eine Karte pro Coin mit Preis, 24h-Veränderung, Sparkline (letzte 60 Kerzen), Richtungsprognose mit Farbbalken, Backtest vs. Baseline, Live-Trefferquote, erwarteter Schwankung und Regime.
-- **Zeitrahmen:** 1m, 5m, 15m, 1h, 4h, 1d (wird gespeichert).
+- **Zeitrahmen:** 1m, 5m, 15m, 1h, 4h, 1d. **Alle 6 laufen gleichzeitig im Hintergrund**: Prognosen werden auf jedem Zeitrahmen erstellt und ausgewertet, auch wenn gerade ein anderer angezeigt wird. Der Wechsel ist deshalb sofort da.
 - **Detailansicht (Klick auf eine Karte):** Candlestick-Chart (TradingView lightweight-charts) mit Volumen, live aktualisiert. Die erwartete Spanne der nächsten Kerze ist als halbtransparentes Band eingezeichnet (68 % kräftig, 95 % zart), dazu ±1σ-Preislinien und Pfeile für frühere Prognosen (grün = getroffen, rot = verfehlt). Daneben stehen die Feature-Beiträge, Backtest-Kennzahlen, Volatilitätsmodell und Kalibrierung. `Esc` schließt die Ansicht.
 - **Verbindungsstatus:** „Live“, „Verbinde …“ oder „Verbindung unterbrochen – neuer Versuch in n s“, mit automatischem Reconnect.
 - **Live-Tracking:** Jede Prognose wird im `localStorage` gespeichert und nach Kerzenschluss ausgewertet: Richtung getroffen? Schluss im 68 %/95 %-Band? Es gibt eine Übersicht pro Coin, eine Tabelle der letzten Prognosen und einen Reset-Knopf.
@@ -78,7 +78,7 @@ Streams, Karten, Modell und Tracking ergeben sich daraus automatisch. Voraussetz
 ## Daten
 
 - **Historie:** Beim Start lädt die App pro Coin 1000 Kerzen über `GET /api/v3/klines` (das Maximum pro Request). Bei Zeitrahmen unter 1h kommen 720 1h-Kerzen (30 Tage) als Referenz für das Volatilitäts-Regime dazu.
-- **Live:** Eine einzige kombinierte WebSocket-Verbindung `wss://stream.binance.com:9443/stream?streams=…` mit `<symbol>@kline_<tf>` (Kerzen) und `<symbol>@miniTicker` (Preis, 24h-Veränderung) für alle Coins.
+- **Live:** Pro Zeitrahmen eine kombinierte WebSocket-Verbindung `wss://stream.binance.com:9443/stream?streams=…` mit `<symbol>@kline_<tf>` (Kerzen) und `<symbol>@miniTicker` (Preis, 24h-Veränderung) für alle Coins, also 6 Verbindungen (`src/data/marketPool.ts`). Der angezeigte Zeitrahmen wird zuerst geladen. Der Status oben rechts zeigt, ob alle 6 live sind.
 - **Robustheit:**
   - Nach einem Verbindungsabbruch verbindet sich die App automatisch neu, mit exponentiellem Backoff (1 s, 2 s, 4 s … max. 30 s).
   - Ein Watchdog trennt Verbindungen, die 20 s keine Daten liefern.
@@ -140,7 +140,10 @@ Prognostiziert wird σ der Log-Rendite der nächsten Kerze, rₜ₊₁ = ln(Clos
 
 ## Live-Tracking
 
-Gespeichert wird bei jeder neuen Prognose unter `localStorage["ccp.predictions.v1"]`, maximal 5000 Einträge: Coin, Zeitrahmen, Zielkerze, P(grün), getippte Farbe und die Bänder.
+Bei jeder abgeschlossenen Kerze auf jedem Zeitrahmen wird eine Prognose gespeichert: Coin, Zeitrahmen, Zielkerze, P(grün), getippte Farbe und die Bänder.
+
+- **Zähler** (`localStorage["ccp.tracking.totals.v1"]`): ausgewertet, Treffer, im 68 %/95 %-Band und Dojis pro Coin und Zeitrahmen, **unbegrenzt**. Darauf beruhen alle Quoten.
+- **Detailliste** (`localStorage["ccp.predictions.v1"]`): die letzten 5000 Prognosen für Tabelle und Chart-Marker. Beim Kürzen fallen nur ausgewertete Einträge weg; offene (z. B. eine 1d-Prognose, die 24 h wartet) bleiben erhalten.
 
 - **Eine Prognose pro Kerze:** Pro Zielkerze zählt die erste Prognose. Ein Reload überschreibt sie nicht.
 - **Auswertung:** Sobald die Zielkerze geschlossen ist, wird der Ausgang eingetragen. Prognosen für andere Zeitrahmen werden ausgewertet, sobald man zu diesem Zeitrahmen wechselt (die Historie enthält die Kerzen).

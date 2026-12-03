@@ -16,8 +16,10 @@ import {
 import type { Candle } from '../data/types';
 import { analyze, type Analysis } from './predictor';
 
+export const analysisKey = (symbol: string, interval: Timeframe) => `${symbol}|${interval}`;
+
 export interface AnalysisState {
-  /** Letzte Analyse pro Symbol (für den aktuellen Zeitrahmen) */
+  /** Letzte Analyse pro Coin und Zeitrahmen, Schlüssel analysisKey(symbol, interval) */
   analyses: Record<string, Analysis | undefined>;
   /** Detailliste (die letzten MAX_ENTRIES Prognosen) */
   log: LoggedPrediction[];
@@ -25,19 +27,23 @@ export interface AnalysisState {
   totals: Totals;
 }
 
+const SAVE_DELAY_MS = 2_000;
+
 /**
- * Verbindet Marktdaten und Modell: Bei jeder abgeschlossenen Kerze wird das
- * Modell der betroffenen Coin neu trainiert, die neue Prognose ins Live-Tracking
- * übernommen und der Ausgang älterer Prognosen eingetragen.
+ * Verbindet Marktdaten und Modell: Bei jeder abgeschlossenen Kerze – auf allen
+ * Zeitrahmen – wird das Modell der betroffenen Coin neu trainiert, die neue
+ * Prognose ins Live-Tracking übernommen und der Ausgang älterer Prognosen eingetragen.
  */
 export class AnalysisStore {
   private state: AnalysisState;
   private listeners = new Set<() => void>();
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
-  private unsubscribe: (() => void) | null = null;
-  private interval: Timeframe | null = null;
+  private unsubscribe: (() => void)[] = [];
+  private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly byInterval: Map<Timeframe, MarketStore>;
 
-  constructor(private readonly market: MarketStore) {
+  constructor(private readonly markets: MarketStore[]) {
+    this.byInterval = new Map(markets.map((m) => [m.getState().interval, m]));
     const log = loadLog();
     const totals = loadTotals(log);
     saveTotals(totals); // Migration: Zähler einmalig aus der vorhandenen Liste anlegen
@@ -52,18 +58,25 @@ export class AnalysisStore {
   getState = (): AnalysisState => this.state;
 
   start(): void {
-    this.unsubscribe?.();
-    this.unsubscribe = this.market.onCandleClosed((symbol, interval, candles) => this.schedule(symbol, interval, candles));
+    this.stop();
+    this.unsubscribe = this.markets.map((m) =>
+      m.onCandleClosed((symbol, interval, candles) => this.schedule(symbol, interval, candles)),
+    );
+    if (typeof window !== 'undefined') window.addEventListener('pagehide', this.flush);
   }
 
   stop(): void {
-    this.unsubscribe?.();
-    this.unsubscribe = null;
+    for (const u of this.unsubscribe) u();
+    this.unsubscribe = [];
     for (const t of this.timers.values()) clearTimeout(t);
     this.timers.clear();
+    if (typeof window !== 'undefined') window.removeEventListener('pagehide', this.flush);
+    this.flush();
   }
 
   resetLog(): void {
+    if (this.saveTimer) clearTimeout(this.saveTimer);
+    this.saveTimer = null;
     this.setState({ ...this.state, log: [], totals: {} });
     saveLog([]);
     saveTotals({});
@@ -71,33 +84,27 @@ export class AnalysisStore {
 
   /** Rechnet asynchron, damit die UI bei mehreren gleichzeitig schließenden Kerzen flüssig bleibt. */
   private schedule(symbol: string, interval: Timeframe, candles: Candle[]): void {
-    if (interval !== this.interval) {
-      this.interval = interval;
-      this.setState({ ...this.state, analyses: {} });
-    }
-    const prev = this.timers.get(symbol);
+    const key = analysisKey(symbol, interval);
+    const prev = this.timers.get(key);
     if (prev) clearTimeout(prev);
     const delay = this.timers.size * 15;
     this.timers.set(
-      symbol,
+      key,
       setTimeout(() => {
-        this.timers.delete(symbol);
+        this.timers.delete(key);
         this.run(symbol, interval, candles);
       }, delay),
     );
   }
 
   private run(symbol: string, interval: Timeframe, candles: Candle[]): void {
-    if (interval !== this.market.getState().interval) return;
     let log = resolvePredictions(this.state.log, symbol, interval, candles);
     let totals = this.state.totals;
-    if (log !== this.state.log) {
-      totals = addToTotals(totals, newlyResolved(this.state.log, log));
-      saveTotals(totals);
-    }
+    if (log !== this.state.log) totals = addToTotals(totals, newlyResolved(this.state.log, log));
     let analysis: Analysis | null = null;
     try {
-      analysis = analyze(symbol, interval, candles, this.market.getState().coins[symbol]?.reference1h ?? null);
+      const ref = this.byInterval.get(interval)?.getState().coins[symbol]?.reference1h ?? null;
+      analysis = analyze(symbol, interval, candles, ref);
     } catch (e) {
       console.error(`Analyse für ${symbol} fehlgeschlagen`, e);
     }
@@ -116,13 +123,26 @@ export class AnalysisStore {
         band95: v.band95,
       });
     }
-    if (log !== this.state.log) saveLog(log);
+    if (log !== this.state.log) this.scheduleSave();
     this.setState({
-      analyses: analysis ? { ...this.state.analyses, [symbol]: analysis } : this.state.analyses,
+      analyses: analysis ? { ...this.state.analyses, [analysisKey(symbol, interval)]: analysis } : this.state.analyses,
       log,
       totals,
     });
   }
+
+  /** Speichert gebündelt (bei 42 Modellen pro Tageswechsel nicht 42-mal hintereinander). */
+  private scheduleSave(): void {
+    if (this.saveTimer) return;
+    this.saveTimer = setTimeout(this.flush, SAVE_DELAY_MS);
+  }
+
+  private flush = (): void => {
+    if (this.saveTimer) clearTimeout(this.saveTimer);
+    this.saveTimer = null;
+    saveLog(this.state.log);
+    saveTotals(this.state.totals);
+  };
 
   private setState(s: AnalysisState): void {
     this.state = s;

@@ -40,6 +40,7 @@ export class MarketStore {
   private state: MarketState;
   private listeners = new Set<() => void>();
   private closedListeners = new Set<ClosedCandleListener>();
+  private statusListeners = new Set<(status: ConnectionStatus) => void>();
   private stream: BinanceStream | null = null;
   private abort: AbortController | null = null;
   /** Live-Updates, die eintreffen, bevor die Historie geladen ist. */
@@ -70,8 +71,15 @@ export class MarketStore {
     return () => this.closedListeners.delete(listener);
   }
 
-  start(): void {
-    void this.load(this.state.interval);
+  /** Nur Verbindungsstatus-Änderungen (ohne die vielen Kurs-Updates). */
+  onStatus(listener: (status: ConnectionStatus) => void): () => void {
+    this.statusListeners.add(listener);
+    return () => this.statusListeners.delete(listener);
+  }
+
+  /** Startet Historie + Stream; das Promise ist erfüllt, sobald die Historie geladen ist. */
+  start(): Promise<void> {
+    return this.load(this.state.interval);
   }
 
   stop(): void {
@@ -113,6 +121,7 @@ export class MarketStore {
       onStatus: (status) => {
         this.state = { ...this.state, status };
         this.notify(true);
+        for (const l of this.statusListeners) l(status);
       },
       onReconnected: () => void this.backfill(),
     });

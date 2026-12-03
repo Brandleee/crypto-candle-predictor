@@ -43,7 +43,7 @@ export function loadLog(storage: Pick<Storage, 'getItem'> | undefined = globalTh
 
 export function saveLog(log: LoggedPrediction[], storage: Pick<Storage, 'setItem'> | undefined = globalThis.localStorage): void {
   try {
-    storage?.setItem(STORAGE_KEY, JSON.stringify(log.slice(-MAX_ENTRIES)));
+    storage?.setItem(STORAGE_KEY, JSON.stringify(trimLog(log)));
   } catch {
     /* Speicher voll oder deaktiviert – Tracking ist dann nur für die Sitzung aktiv */
   }
@@ -52,8 +52,24 @@ export function saveLog(log: LoggedPrediction[], storage: Pick<Storage, 'setItem
 /** Fügt eine Prognose hinzu. Existiert für dieselbe Kerze schon eine, bleibt die erste erhalten. */
 export function addPrediction(log: LoggedPrediction[], p: LoggedPrediction): LoggedPrediction[] {
   if (log.some((x) => x.id === p.id)) return log;
-  const out = [...log, p];
-  return out.length > MAX_ENTRIES ? out.slice(out.length - MAX_ENTRIES) : out;
+  return trimLog([...log, p]);
+}
+
+/**
+ * Begrenzt die Detailliste auf `max` Einträge, indem die ältesten *ausgewerteten*
+ * Einträge entfernt werden. Offene Prognosen (z. B. eine 1d-Kerze, die erst in
+ * 24 h schließt) bleiben immer erhalten, sonst gingen sie der Auswertung verloren.
+ */
+export function trimLog(log: LoggedPrediction[], max = MAX_ENTRIES): LoggedPrediction[] {
+  let excess = log.length - max;
+  if (excess <= 0) return log;
+  return log.filter((p) => {
+    if (excess > 0 && p.outcome !== undefined) {
+      excess--;
+      return false;
+    }
+    return true;
+  });
 }
 
 /** Trägt für offene Prognosen den tatsächlichen Ausgang ein, sobald die Zielkerze abgeschlossen ist. */
