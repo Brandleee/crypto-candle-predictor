@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react';
 import { COINS, type Timeframe } from '../config';
-import { computeStats, type LoggedPrediction } from '../data/predictionLog';
+import { computeStats, type LoggedPrediction, type Totals } from '../data/predictionLog';
 import { formatCandleTime, formatPercent, formatPrice } from '../utils/format';
 
 interface Props {
   log: LoggedPrediction[];
+  totals: Totals;
   interval: Timeframe;
   onReset: () => void;
 }
@@ -15,13 +16,14 @@ const colorTag = (c: 'green' | 'red' | 'doji' | undefined) =>
   : c === 'doji' ? <span className="tag tag--neutral">Doji</span>
   : <span className={`tag tag--${c}`}>{c === 'green' ? '▲ grün' : '▼ rot'}</span>;
 
-export function TrackingSection({ log, interval, onReset }: Props) {
+export function TrackingSection({ log, totals, interval, onReset }: Props) {
   const [scope, setScope] = useState<'interval' | 'all'>('interval');
   const filtered = useMemo(() => (scope === 'all' ? log : log.filter((p) => p.interval === interval)), [log, interval, scope]);
-  const total = useMemo(() => computeStats(filtered), [filtered]);
+  const iv = scope === 'all' ? undefined : interval;
+  const total = useMemo(() => computeStats(log, totals, { interval: iv }), [log, totals, iv]);
   const perCoin = useMemo(
-    () => COINS.map((c) => ({ coin: c, s: computeStats(filtered, (p) => p.symbol === c.symbol) })),
-    [filtered],
+    () => COINS.map((c) => ({ coin: c, s: computeStats(log, totals, { symbol: c.symbol, interval: iv }) })),
+    [log, totals, iv],
   );
   const recent = useMemo(() => [...filtered].sort((a, b) => b.createdAt - a.createdAt).slice(0, 30), [filtered]);
   const byBase = (symbol: string) => COINS.find((c) => c.symbol === symbol)?.base ?? symbol;
@@ -42,7 +44,7 @@ export function TrackingSection({ log, interval, onReset }: Props) {
           <button
             className="btn btn--danger"
             onClick={() => window.confirm('Alle gespeicherten Prognosen löschen?') && onReset()}
-            disabled={log.length === 0}
+            disabled={log.length === 0 && Object.keys(totals).length === 0}
           >
             Zurücksetzen
           </button>
@@ -125,7 +127,7 @@ export function TrackingSection({ log, interval, onReset }: Props) {
           </table>
         </div>
         <p className="hint">
-          Gespeichert im localStorage dieses Browsers. Pro Kerze zählt die erste Prognose; Doji-Kerzen (Schluss = Eröffnung) werden bei der
+          Gespeichert im localStorage dieses Browsers: Die Zähler sind unbegrenzt, die Liste zeigt die letzten 30 Prognosen. Pro Kerze zählt die erste Prognose; Doji-Kerzen (Schluss = Eröffnung) werden bei der
           Trefferquote nicht gewertet.
         </p>
       </section>

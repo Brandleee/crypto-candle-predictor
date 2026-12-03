@@ -2,11 +2,16 @@ import type { Timeframe } from '../config';
 import type { MarketStore } from '../data/marketStore';
 import {
   addPrediction,
+  addToTotals,
   loadLog,
+  loadTotals,
+  newlyResolved,
   predictionId,
   resolvePredictions,
   saveLog,
+  saveTotals,
   type LoggedPrediction,
+  type Totals,
 } from '../data/predictionLog';
 import type { Candle } from '../data/types';
 import { analyze, type Analysis } from './predictor';
@@ -14,7 +19,10 @@ import { analyze, type Analysis } from './predictor';
 export interface AnalysisState {
   /** Letzte Analyse pro Symbol (für den aktuellen Zeitrahmen) */
   analyses: Record<string, Analysis | undefined>;
+  /** Detailliste (die letzten MAX_ENTRIES Prognosen) */
   log: LoggedPrediction[];
+  /** Unbegrenzte Zähler der ausgewerteten Prognosen */
+  totals: Totals;
 }
 
 /**
@@ -23,13 +31,18 @@ export interface AnalysisState {
  * übernommen und der Ausgang älterer Prognosen eingetragen.
  */
 export class AnalysisStore {
-  private state: AnalysisState = { analyses: {}, log: loadLog() };
+  private state: AnalysisState;
   private listeners = new Set<() => void>();
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
   private unsubscribe: (() => void) | null = null;
   private interval: Timeframe | null = null;
 
-  constructor(private readonly market: MarketStore) {}
+  constructor(private readonly market: MarketStore) {
+    const log = loadLog();
+    const totals = loadTotals(log);
+    saveTotals(totals); // Migration: Zähler einmalig aus der vorhandenen Liste anlegen
+    this.state = { analyses: {}, log, totals };
+  }
 
   subscribe = (l: () => void): (() => void) => {
     this.listeners.add(l);
@@ -51,8 +64,9 @@ export class AnalysisStore {
   }
 
   resetLog(): void {
-    this.setState({ ...this.state, log: [] });
+    this.setState({ ...this.state, log: [], totals: {} });
     saveLog([]);
+    saveTotals({});
   }
 
   /** Rechnet asynchron, damit die UI bei mehreren gleichzeitig schließenden Kerzen flüssig bleibt. */
@@ -76,6 +90,11 @@ export class AnalysisStore {
   private run(symbol: string, interval: Timeframe, candles: Candle[]): void {
     if (interval !== this.market.getState().interval) return;
     let log = resolvePredictions(this.state.log, symbol, interval, candles);
+    let totals = this.state.totals;
+    if (log !== this.state.log) {
+      totals = addToTotals(totals, newlyResolved(this.state.log, log));
+      saveTotals(totals);
+    }
     let analysis: Analysis | null = null;
     try {
       analysis = analyze(symbol, interval, candles, this.market.getState().coins[symbol]?.reference1h ?? null);
@@ -101,6 +120,7 @@ export class AnalysisStore {
     this.setState({
       analyses: analysis ? { ...this.state.analyses, [symbol]: analysis } : this.state.analyses,
       log,
+      totals,
     });
   }
 

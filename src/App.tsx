@@ -29,9 +29,9 @@ export default function App() {
   const liveStats = useMemo(
     () =>
       Object.fromEntries(
-        COINS.map((c) => [c.symbol, computeStats(analysis.log, (p) => p.symbol === c.symbol && p.interval === interval)]),
+        COINS.map((c) => [c.symbol, computeStats(analysis.log, analysis.totals, { symbol: c.symbol, interval })]),
       ),
-    [analysis.log, interval],
+    [analysis.log, analysis.totals, interval],
   );
 
   const selectedCoin = COINS.find((c) => c.symbol === selected);
@@ -122,7 +122,7 @@ export default function App() {
           ))}
         </section>
 
-        <TrackingSection log={analysis.log} interval={interval} onReset={() => analysisStore.resetLog()} />
+        <TrackingSection log={analysis.log} totals={analysis.totals} interval={interval} onReset={() => analysisStore.resetLog()} />
       </main>
 
       <footer className="footer">
